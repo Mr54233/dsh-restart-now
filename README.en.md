@@ -126,7 +126,8 @@ of the profile's `cordis.patch.yml` entry; the file takes precedence over the pa
 
 - **OS**: Windows 10/11 and macOS 12+ (Intel / Apple Silicon); on other systems the plugin mounts no entries.
 - **DSH Desktop**: declares `>=0.2.0-0`; this is a declared range, not a guarantee that every future version is verified.
-  Version 1.5.0 adapts to the platform session authentication interface change in `0.2.3-alpha.2`; the changes in
+  Version 1.5.0 adapts to the platform session authentication interface change in `0.2.3-alpha.2`; 1.5.1 adapts
+  to the settings navigation icon slot of the `0.2.3` line and adds the plugin detail page entry; the changes in
   this release have not been fully verified on real macOS hardware. The settings page shows the actual version and warns when it is outside the declared range.
   Does not apply to the Web profile / `dsh web`.
   **macOS support needs contributors with real hardware** — the maintainer has no macOS machine. See
