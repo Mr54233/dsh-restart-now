@@ -24,7 +24,7 @@ Restart DSH after installing. Run the same command again to upgrade.
 
 ## Entry points
 
-One restart action, six entries:
+One restart action, seven entries:
 
 | Entry | Where |
 | --- | --- |
@@ -33,6 +33,7 @@ One restart action, six entries:
 | Conversation header | The action area of the conversation title bar |
 | Title-bar menu | Next to "Edit" in the Windows title-bar menu; depends on the current desktop shell's menu structure |
 | Settings row | Settings → General → Restart app |
+| Plugin detail page | The Restart button at the head of this plugin's own detail page in Plugins; appears only there |
 | Slash command | `/restart` (supports `--force` / `--wait`) |
 
 ![Windows title-bar menu entry](https://raw.githubusercontent.com/Mr54233/dsh-restart-now/main/assets/v1.4-titlebar.png)
@@ -45,7 +46,9 @@ One restart action, six entries:
 
 ![Restart command](https://raw.githubusercontent.com/Mr54233/dsh-restart-now/main/assets/v1.4-command.png)
 
-Of the six entries, the five UI entries can each be turned off in **Settings → Restart app** (they disappear from the UI immediately);
+Of the seven entries, the five persistent UI entries can each be turned off in **Settings → Restart app**
+(they disappear from the UI immediately); the plugin detail page button appears only on this plugin's own
+page, has no persistent misclick surface, and therefore has no switch.
 `/restart` is not affected by these entry switches, but it needs the host command service and is still subject to the master switch and environment/safety gates.
 The settings page also shows a running-version self-check, the last restart result (stage timings or failure reason),
 a read-only **pre-restart preflight**, and a unified in-progress state across entries (spinner + "Restarting…/Closing…",

@@ -467,14 +467,17 @@ test('U21b2 darwin 探测响应 → 挂载全部入口（v1.3.0 白名单）', a
   assert.deepEqual(injected.map((i) => i.slotName).sort(), [
     'conversation.session.header.actions',
     'main',
+    'plugins.detail.actions',
     'settings.general.item',
     'settings.section',
+    'settings.section.icon',
     'sidebar.footer.action',
     'sidebar.panellist',
-  ], 'darwin 桌面必须与 win32 一样挂载全部入口（v1.3.0 白名单含 macOS；标题栏项是 DOM 注入不占槽位）');
+  ], 'darwin 桌面必须与 win32 一样挂载全部入口（v1.3.0 白名单含 macOS；标题栏项是 DOM 注入不占槽位；'
+    + 'v1.5.0 新增导航图标槽位与插件详情页入口）');
 });
 
-test('U21c desktop 环境 → 挂载配置页 + 五个入口（panellist/main 成对；标题栏项是 DOM 注入不占槽位）', async () => {
+test('U21c desktop 环境 → 挂载配置页 + 五个入口 + 导航图标 + 插件详情页入口（panellist/main 成对；标题栏项是 DOM 注入不占槽位）', async () => {
   const { captured, injected, ctx, createElement } = load({ probeBody: DESKTOP_PROBE });
   captured.exports.apply(ctx, {});
   await flush();
@@ -482,8 +485,10 @@ test('U21c desktop 环境 → 挂载配置页 + 五个入口（panellist/main �
   assert.deepEqual(injected.map((i) => i.slotName).sort(), [
     'conversation.session.header.actions',
     'main',
+    'plugins.detail.actions',
     'settings.general.item',
     'settings.section',
+    'settings.section.icon',
     'sidebar.footer.action',
     'sidebar.panellist',
   ]);
@@ -520,12 +525,15 @@ test('U21c2 关掉的入口连注册一起撤掉（不是渲染成空，而是�
 
   const slots = injected.map((i) => i.slotName).sort();
   assert.deepEqual(slots, [
-    'main', 'settings.general.item', 'settings.section', 'sidebar.panellist',
+    'main', 'plugins.detail.actions', 'settings.general.item', 'settings.section',
+    'settings.section.icon', 'sidebar.panellist',
   ]);
   assert.ok(!slots.includes('sidebar.footer.action'), 'footer 已关，不该注册');
   assert.ok(!slots.includes('conversation.session.header.actions'), 'header 已关，不该注册');
   // 配置页必须始终在，否则关完入口就再也回不来了
   assert.ok(slots.includes('settings.section'));
+  assert.ok(slots.includes('settings.section.icon'), '导航图标始终在（它跟随配置页）');
+  assert.ok(slots.includes('plugins.detail.actions'), '插件详情页入口始终在（不参与开关）');
 });
 
 test('U21c3 全部入口关掉后仍保留配置页 + 插件卸载时撤销自己注册的入口', async () => {
@@ -536,7 +544,8 @@ test('U21c3 全部入口关掉后仍保留配置页 + 插件卸载时撤销自�
   captured.exports.apply(ctx, {});
   await flush();
 
-  assert.deepEqual(injected.map((i) => i.slotName), ['settings.section']);
+  assert.deepEqual(injected.map((i) => i.slotName).sort(),
+    ['plugins.detail.actions', 'settings.section', 'settings.section.icon']);
   // ctx.effect 的 teardown 会被注册（真 cordis 卸载插件时会跑）
   assert.equal(typeof effects[0], 'function', '应通过 ctx.effect 注册清理回调');
 });
@@ -1350,6 +1359,68 @@ test('U21y4 仅关闭 202 同款占位：标题/状态行按 close 文案分叉�
     `close 退出阶段文案须无重开承诺：${text2}`);
 });
 
+// —— v1.5.0：导航图标走官方槽位 + 插件详情页「重启」入口 ——
+
+test('U21y5 设置导航图标注册进官方 settings.section.icon 槽位（id 必须与 settings.section 一致）', async () => {
+  const { captured, injected, ctx } = load({ probeBody: DESKTOP_PROBE });
+  captured.exports.apply(ctx, {});
+  await flush();
+
+  const icon = injected.find((i) => i.slotName === 'settings.section.icon');
+  assert.ok(icon, '须注册 settings.section.icon，否则导航行退回默认齿轮');
+  const descriptor = icon.factory();
+  assert.equal(descriptor.id, 'dsh-restart-now',
+    '图标 id 必须与 settings.section 的 id 相同，否则槽位按 only 过滤后不渲染');
+
+  // 槽位按 {size, active} 调用；返回官方 16 网格 svg，尺寸跟随 size
+  const glyph = descriptor.render({ size: 20, active: false });
+  assert.ok(glyph && typeof glyph === 'object', '图标组件须返回元素');
+  assert.equal(glyph.props.size, 20, '图标须接收槽位传入的 size');
+  const svg = glyph.type(glyph.props); // 展开到我们自己的 RestartIcon，拿到真正的 svg 元素
+  assert.equal(svg.props.width, 20, '图标尺寸须跟随槽位传入的 size');
+  assert.equal(svg.props.viewBox, '0 0 16 16', '须用官方 16 网格');
+
+  // 老宿主兜底：没有该槽位时 DOM 认领仍要保留（两条路径按结构互斥）
+  assert.match(source, /:scope > svg/, '老宿主的 DOM 认领兜底必须保留');
+  assert.match(source, /data-dsh-restart-now-nav-icon/, 'DOM 认领的 marker 名不得丢失');
+});
+
+test('U21y6 插件详情页入口：只在本插件自己的页面渲染，点击走同一重启链路', async () => {
+  const app = load({ probeBody: NO_CONFIRM_CLOSE });
+  app.captured.exports.apply(app.ctx, {});
+  await flush();
+
+  const entry = app.injected.find((i) => i.slotName === 'plugins.detail.actions');
+  assert.ok(entry, '须注册 plugins.detail.actions');
+  const descriptor = entry.factory();
+  assert.equal(descriptor.id, 'dsh-restart-now');
+
+  const render = (subject) => {
+    app.remountHooks();
+    return descriptor.render({ subject });
+  };
+
+  // 别人的页面：三种主体形态都必须不渲染
+  assert.equal(render({ kind: 'bundle', pkg: { name: 'dsh-other' } }), null, '别人的 bundle 页不渲染');
+  assert.equal(render({ kind: 'row', pkg: { name: 'dsh-other' }, row: { rowId: 'x' } }), null, '别人的 row 页不渲染');
+  assert.equal(render({ kind: 'item', id: 'official-thing' }), null, '官方插件条目页不渲染');
+  assert.equal(render(undefined), null, '没有 subject 时不得抛错');
+
+  // 本插件自己的详情页：渲染「重启」按钮（bundle 与 row 两种主体都认）
+  const ours = render({ kind: 'bundle', pkg: { name: 'dsh-restart-now' } });
+  assert.ok(ours && ours.type === 'button', 'bundle 主体须渲染按钮');
+  assert.match(textOf(ours).join(' '), /重启/);
+  const rowOurs = render({ kind: 'row', pkg: { name: 'dsh-restart-now' }, row: { rowId: 'restart-now' } });
+  assert.ok(rowOurs && rowOurs.type === 'button', 'row 主体同样渲染');
+
+  // 点击：confirm:false → 直接 POST /restart（与其它入口同一链路，不是裸重启）
+  app.fetchCalls.length = 0;
+  await ours.props.onClick();
+  await flush();
+  assert.ok(app.fetchCalls.some((c) => String(c.url) === '/plugins/dsh-restart-now/restart' && c.init.method === 'POST'),
+    '点击须走 POST /restart（受守卫与互斥约束）');
+});
+
 test('U21z5 90s 总预算到点放弃：轮询停止、提示未生效、busy 复位', async () => {
   // lastRestart.status:'pending' 不满足任何结论分支（failed/ok/closed/unconfirmed 都不是）
   // → 只有预算判据能结束轮询，正好单独验证 90s 总预算分支
@@ -2109,4 +2180,3 @@ test('waiting 响应不永久占用 loading，入口可撤销等待', async () =
   assert.equal(title.disabled, false);
   assert.equal(title.textContent, '重启');
 });
-

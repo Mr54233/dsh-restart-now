@@ -23,7 +23,7 @@ dsh plugin --profile desktop add dsh-restart-now
 
 ## 入口
 
-同一个重启动作，六个入口：
+同一个重启动作，七个入口：
 
 | 入口 | 位置 |
 | --- | --- |
@@ -32,6 +32,7 @@ dsh plugin --profile desktop add dsh-restart-now
 | 会话标题栏按钮 | 对话标题栏的操作区 |
 | 窗口菜单栏 | Windows 桌面版「应用」「编辑」旁的「重启」；依赖当前桌面壳菜单结构 |
 | 设置行 | 设置 → 通用 → 重启应用 |
+| 插件详情页 | 插件页 → 本插件详情页头部的「重启」；只在打开本插件自己的页面时出现 |
 | 斜杠命令 | `/restart`（支持 `--force` / `--wait`） |
 
 ![Windows 窗口菜单栏入口](https://raw.githubusercontent.com/Mr54233/dsh-restart-now/main/assets/v1.4-titlebar.png)
@@ -44,7 +45,8 @@ dsh plugin --profile desktop add dsh-restart-now
 
 ![重启命令](https://raw.githubusercontent.com/Mr54233/dsh-restart-now/main/assets/v1.4-command.png)
 
-以上六个入口中，除 `/restart` 外的五个界面入口都能在 **设置 → 重启应用** 里单独关掉（关掉即从界面撤除）；
+以上七个入口中，除 `/restart` 与插件详情页按钮外的五个常驻界面入口都能在 **设置 → 重启应用** 里单独关掉
+（关掉即从界面撤除）；插件详情页按钮只在打开本插件自己的页面时出现，没有常驻误触面，故不设开关。
 `/restart` 不受界面入口开关影响，但需要宿主命令服务，且仍受总开关、环境和安全门禁约束。设置页同时显示运行版本自检、上次重启结果（分段停机时长或失败原因）、
 只读**重启前预检**，以及各入口统一的进行中状态（旋转 spinner + 「正在重启…/正在关闭…」，
 跨入口同步禁用防连点）。派发重启或仅关闭后，页面会显示进度占位提示；等待空闲时仍可继续操作或撤销等待。
