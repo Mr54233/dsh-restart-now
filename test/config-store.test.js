@@ -21,11 +21,10 @@ const DEFAULTS_EXPECTED = (patch = {}) => ({
   allowRestart: true, confirm: true, exePath: '', platformAuth: true,
   entryPanel: true, entryFooter: true, entryHeader: true, entrySettingsRow: true,
   entryTitlebar: true,
-  resumeMode: 'auto', resumeText: '继续',
   ...patch,
 });
 
-test('U12a DEFAULTS 冻结且十一键正确（v1.6.0：加 resumeMode/resumeText）', () => {
+test('U12a DEFAULTS 冻结且九键正确', () => {
   assert.deepEqual({ ...DEFAULTS }, DEFAULTS_EXPECTED());
   assert.deepEqual(Object.keys(DEFAULTS).sort(), Object.keys(DEFAULTS_EXPECTED()).sort(), '键集合不多不少');
   assert.throws(() => { 'use strict'; DEFAULTS.allowRestart = false; }, TypeError);
@@ -54,17 +53,8 @@ test('U12b resolveConfigFile 优先级 DSH_PROFILE_DIR > DSH_HOME/profiles/<name
   assert.equal(resolveConfigFile({}), null, '全空环境返回 null（调用方须容忍）');
 });
 
-test('U12c clampConfig 只收 11 个合法键并收紧类型（v1.6.0：resumeMode/resumeText）', () => {
-  // v1.6.0：resumeMode 只认三个取值，resumeText 收字符串并截断
-  for (const mode of ['auto', 'always', 'never']) {
-    assert.deepEqual(clampConfig({ resumeMode: mode }), { resumeMode: mode }, `合法 resumeMode：${mode}`);
-  }
-  assert.deepEqual(clampConfig({ resumeMode: 'sometimes' }), {}, '未知 resumeMode 丢弃（回落默认 auto）');
-  assert.deepEqual(clampConfig({ resumeMode: 1 }), {}, '非字符串拒绝');
-  assert.deepEqual(clampConfig({ resumeText: '  继续  ' }), { resumeText: '继续' }, '两端空白收紧');
-  assert.equal(clampConfig({ resumeText: 'x'.repeat(500) }).resumeText.length, 200, '超长按上限截断');
-  assert.deepEqual(clampConfig({ resumeText: 42 }), {}, '非字符串拒绝');
-
+test('U12c clampConfig 丢弃旧续跑键并收紧合法类型', () => {
+  assert.deepEqual(clampConfig({ resumeMode: 'always', resumeText: '继续' }), {}, '旧续跑配置不再生效');
   assert.deepEqual(clampConfig({ allowRestart: false, confirm: true, delayMs: 123.7, exePath: '  x.exe  ' }),
     { allowRestart: false, confirm: true, exePath: 'x.exe' }, 'v1.1 起 delayMs 属未知键，被丢弃');
   assert.deepEqual(clampConfig({ platformAuth: false }), { platformAuth: false }, 'v1.2.1 逃生门键');

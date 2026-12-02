@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  RECEIPT_FILE, beginReceipt, clearResume, failReceipt, readReceipt, readResume,
+  RECEIPT_FILE, beginReceipt, failReceipt, readReceipt,
   receiptPath, summarizeReceipt, writeReceipt,
 } from '../lib/receipt.js';
 
@@ -115,40 +115,12 @@ test('U19h writeReceipt：写入失败静默返回 false（回执只是体验增
   assert.equal(writeReceipt('', { a: 1 }), false, '无目录不写');
 });
 
-// —— v1.6.0：续跑意图的读写（回执是唯一跨重启通道）——
-
-test('U19j readResume / clearResume：读不清、清幂等、坏回执不抛', () => {
+test('旧回执中的续跑字段不会被新重启回执沿用', () => {
   const dir = tmpDir();
   try {
-    // 无回执 / 回执没有该键 → null / false，且不写盘
-    assert.equal(readResume(dir), null, '无回执');
-    assert.equal(clearResume(dir), false);
-    const file = receiptPath(dir);
-
-    // 写入意图后：read 能拿到，且**不消费**（再读仍在）——新实例可能多次启动
-    beginReceipt(dir, { stamp: 'S1', hostPid: 1, mainPid: 2, now: NOW });
-    const withResume = { ...readReceipt(dir), resume: { sessionId: 's1', text: '继续', at: 't' } };
-    writeReceipt(dir, withResume);
-    assert.equal(readResume(dir).sessionId, 's1');
-    assert.equal(readResume(dir).sessionId, 's1', '读两次都应拿到（clearResume 才消费）');
-
-    // clear 摘掉键，但保留回执其余字段
-    assert.equal(clearResume(dir), true);
-    const after = readReceipt(dir);
-    assert.equal('resume' in after, false, 'resume 键必须被摘掉');
-    assert.equal(after.stamp, 'S1', '其余字段原样保留（上次重启展示还要用）');
-    assert.equal(readResume(dir), null);
-    assert.equal(clearResume(dir), false, '再清一次是幂等的 false');
-
-    // 损坏的回执：JSON 坏掉 → readReceipt 返回 null → 两个函数都不抛
-    writeFileSync(file, '{not json');
-    assert.equal(readResume(dir), null);
-    assert.equal(clearResume(dir), false);
-
-    // resume 键存在但不是对象 → readResume 归 null（形状由 agent-tool.normalizeResume 兜底）
-    writeReceipt(dir, { at: 'x', resume: 'oops' });
-    assert.equal(readResume(dir), null);
-    assert.equal(clearResume(dir), true, '非法形状也要能被清掉，否则永远消费不掉');
+    writeReceipt(dir, { resume: { sessionId: 'old', text: '继续' }, respawnedAt: 'old' });
+    beginReceipt(dir, { stamp: 'new', hostPid: 1, mainPid: 2, now: NOW });
+    assert.equal('resume' in readReceipt(dir), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

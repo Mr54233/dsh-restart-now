@@ -331,8 +331,8 @@ test('U20h 探测口：非 desktop 也回 200 与完整快照（客户端靠它�
   assert.equal(typeof body.config, 'object');
   assert.deepEqual(Object.keys(body.config).sort(),
     ['allowRestart', 'confirm', 'entryFooter', 'entryHeader', 'entryPanel', 'entrySettingsRow', 'entryTitlebar',
-      'exePath', 'platformAuth', 'resumeMode', 'resumeText'],
-    'v1.6.0：配置层十一键（v1.3.1 九键 + resumeMode/resumeText）');
+      'exePath', 'platformAuth'],
+    '配置不再暴露续跑键');
   assert.equal(body.platformAuth.enforced, true, '探测口须回报鉴权结论');
   assert.equal(body.platformAuth.verdict, 'bypassed', '无 connection 服务时按放行处理');
   assert.ok('lastRestart' in body);
@@ -849,6 +849,25 @@ test('U20t 向 tools 服务注册 restart_now；缺服务时静默跳过不崩',
   assert.doesNotThrow(() => applyPlugin(makeCtx({}).ctx));
 });
 
+test('旧续跑回执在插件启动时不会触发会话恢复或发送消息', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsrn-legacy-resume-'));
+  try {
+    const file = join(dir, 'restart-now.last.json');
+    const legacy = JSON.stringify({ stamp: 'old', resume: { sessionId: 's1', text: '继续' } });
+    writeFileSync(file, legacy);
+    let resumes = 0;
+    let followups = 0;
+    const agents = { get: () => ({ followup: () => { followups++; } }), resume: () => { resumes++; } };
+    const { ctx, effects } = desktopCtx({ profileContext: { name: 'desktop', dir }, agents });
+    applyPlugin(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(resumes, 0);
+    assert.equal(followups, 0);
+    assert.ok(!effects.some((label) => /resume/i.test(String(label))));
+    assert.equal(readFileSync(file, 'utf8'), legacy);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('U20u 工具端到端：总开关关闭时拒绝；放行后受理但按沙箱 exe 失败，且不写回执/不留续跑意图', async () => {
   const registered = [];
   const tools = { register(tool) { registered.push(tool); return () => {}; } };
@@ -870,7 +889,7 @@ test('U20u 工具端到端：总开关关闭时拒绝；放行后受理但按沙
   assert.equal(accepted.status, 'scheduled');
   assert.equal(accepted.action, 'restart');
   assert.equal(accepted.graceSeconds, 0);
-  assert.equal(accepted.resume, 'self', '没装 auto-continue 时应由本插件续跑');
+  assert.equal('resume' in accepted, false, '不返回续跑意图');
 
   // 让 grace=0 的调度器跑完（fire 是 Promise，推进两个宏任务足够）
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -881,7 +900,7 @@ test('U20u 工具端到端：总开关关闭时拒绝；放行后受理但按沙
     '派发在写回执前就失败 → 沙箱 profile 保持干净（也说明续跑意图没有残留）');
 });
 
-test('U20v 配置保存是合并语义：客户端不认识的合法键（resumeMode/resumeText）不会被抹掉', async () => {
+test('U20v 保存配置时淘汰旧续跑键', async () => {
   const { ctx, route } = desktopCtx({});
   applyPlugin(ctx);
   const file = join(sandboxDir, 'restart-now.config.json');
@@ -897,6 +916,6 @@ test('U20v 配置保存是合并语义：客户端不认识的合法键（resume
   assert.equal(post.statusCode, 200);
   const saved = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(saved.confirm, false, '本次请求的键生效');
-  assert.equal(saved.resumeMode, 'never', '未被本次请求提及的合法键必须保留');
-  assert.equal(saved.resumeText, '接着干');
+  assert.equal('resumeMode' in saved, false);
+  assert.equal('resumeText' in saved, false);
 });

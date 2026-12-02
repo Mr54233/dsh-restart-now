@@ -61,6 +61,8 @@ Restarting interrupts running output and tasks; wait mode lasts at most 30 minut
 even if tasks are still running. The helper reuses the original launch arguments when they can be parsed safely;
 otherwise it starts without arguments. If relaunching fails, reopen the app manually.
 
+The AI can also request a restart or close through the `restart_now` tool. This plugin does not automatically send a message to continue the session after restarting.
+
 ### Restart safety and diagnostics
 
 - **Process identity verification**: before stopping the main process, the helper checks path, start time and related
