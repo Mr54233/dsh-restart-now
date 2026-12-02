@@ -148,13 +148,15 @@ function makeCtx(services = {}) {
   return { ctx, host, registered, effects, injected, disposers, route };
 }
 
-function makeReq({ method = 'GET', url = BASE, headers = {} } = {}) {
+function makeReq({ method = 'GET', url = BASE, headers = {}, body = '' } = {}) {
   const req = new EventEmitter();
   req.method = method;
   req.url = url;
   req.headers = { host: '127.0.0.1:62230', ...headers };
   req.socket = { remoteAddress: '127.0.0.1', remotePort: 50123 };
-  if (method === 'POST') queueMicrotask(() => { req.emit('data', Buffer.from('')); req.emit('end'); });
+  // v1.6.0：body 延迟到 handler 注册监听器之后再发（readBody 在 handler 内部才 on('data')）。
+  // 用 setImmediate 而不是 queueMicrotask：后者可能早于 handler 的监听器注册。
+  if (method === 'POST') setImmediate(() => { req.emit('data', Buffer.from(body)); req.emit('end'); });
   return req;
 }
 
@@ -328,8 +330,9 @@ test('U20h 探测口：非 desktop 也回 200 与完整快照（客户端靠它�
   assert.equal(body.platform, process.platform);
   assert.equal(typeof body.config, 'object');
   assert.deepEqual(Object.keys(body.config).sort(),
-    ['allowRestart', 'confirm', 'entryFooter', 'entryHeader', 'entryPanel', 'entrySettingsRow', 'entryTitlebar', 'exePath', 'platformAuth'],
-    'v1.3.1：配置层九键（v1.2.2 八键 + entryTitlebar）');
+    ['allowRestart', 'confirm', 'entryFooter', 'entryHeader', 'entryPanel', 'entrySettingsRow', 'entryTitlebar',
+      'exePath', 'platformAuth', 'resumeMode', 'resumeText'],
+    'v1.6.0：配置层十一键（v1.3.1 九键 + resumeMode/resumeText）');
   assert.equal(body.platformAuth.enforced, true, '探测口须回报鉴权结论');
   assert.equal(body.platformAuth.verdict, 'bypassed', '无 connection 服务时按放行处理');
   assert.ok('lastRestart' in body);
@@ -825,4 +828,75 @@ test('U20z 零派发哨兵：整份 dispatch 测试不得真的写出重启助�
     'TMPDIR 出现新的 dsh-restart-now-helper-*.cjs = 测试真的派发了重启助手（会杀测试进程、写真实回执、弹窗）');
   assert.equal(existsSync(join(sandboxDir, 'restart-now.last.json')), false,
     '真实派发会写回执 —— 沙箱 profile 必须保持干净');
+});
+
+// —— v1.6.0：模型可调的重启工具（restart_now）——
+
+test('U20t 向 tools 服务注册 restart_now；缺服务时静默跳过不崩', () => {
+  const registered = [];
+  const tools = { register(tool) { registered.push(tool); return () => {}; } };
+  const { ctx, injected } = makeCtx({ tools });
+  applyPlugin(ctx);
+  assert.ok(injected.some((deps) => deps.includes('tools')), 'apply 须等待 tools 服务');
+  assert.equal(registered.length, 1, '恰好注册一个工具');
+  const tool = registered[0];
+  assert.equal(tool.name, 'restart_now');
+  assert.equal(typeof tool.execute, 'function');
+  assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ['action', 'force', 'grace_seconds']);
+  assert.equal(tool.parameters.additionalProperties, false);
+
+  // 宿主没有 tools 服务（降级/测试桩）：绝不抛，插件其余能力照常
+  assert.doesNotThrow(() => applyPlugin(makeCtx({}).ctx));
+});
+
+test('U20u 工具端到端：总开关关闭时拒绝；放行后受理但按沙箱 exe 失败，且不写回执/不留续跑意图', async () => {
+  const registered = [];
+  const tools = { register(tool) { registered.push(tool); return () => {}; } };
+
+  // ① 总开关关闭：最前面的门禁，直接拒绝且不派发
+  const disabledCtx = makeCtx({ tools });
+  applyPlugin(disabledCtx.ctx, { allowRestart: false });
+  const refused = await registered[0].execute({});
+  assert.deepEqual(refused, { ok: false, status: 'rejected', reason: 'disabled' });
+
+  // ② 放行：工具立即返回「已受理」，真正的派发走 performStop；
+  //    沙箱 exePath 不可用 → performStop 在写回执之前 fail-fast，不会真的杀进程。
+  registered.length = 0;
+  const { ctx } = desktopCtx({ tools });
+  applyPlugin(ctx);
+  const tool = registered[0];
+  const accepted = await tool.execute({ grace_seconds: 0 }, { agent: { id: 'sess-dispatch' } });
+  assert.equal(accepted.ok, true, '工具调用本身立即受理');
+  assert.equal(accepted.status, 'scheduled');
+  assert.equal(accepted.action, 'restart');
+  assert.equal(accepted.graceSeconds, 0);
+  assert.equal(accepted.resume, 'self', '没装 auto-continue 时应由本插件续跑');
+
+  // 让 grace=0 的调度器跑完（fire 是 Promise，推进两个宏任务足够）
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.deepEqual(newHelperScripts(), [], 'exe 不可用时绝不得写出助手脚本');
+  assert.equal(existsSync(join(sandboxDir, 'restart-now.last.json')), false,
+    '派发在写回执前就失败 → 沙箱 profile 保持干净（也说明续跑意图没有残留）');
+});
+
+test('U20v 配置保存是合并语义：客户端不认识的合法键（resumeMode/resumeText）不会被抹掉', async () => {
+  const { ctx, route } = desktopCtx({});
+  applyPlugin(ctx);
+  const file = join(sandboxDir, 'restart-now.config.json');
+  writeFileSync(file, JSON.stringify({ resumeMode: 'never', resumeText: '接着干' }, null, 2));
+
+  // 模拟客户端表单保存：只发它认识的键
+  const req = makeReq({
+    method: 'POST', url: `${BASE}/config`,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ confirm: false }),
+  });
+  const post = await call(route('POST', `${BASE}/config`), req);
+  assert.equal(post.statusCode, 200);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(saved.confirm, false, '本次请求的键生效');
+  assert.equal(saved.resumeMode, 'never', '未被本次请求提及的合法键必须保留');
+  assert.equal(saved.resumeText, '接着干');
 });

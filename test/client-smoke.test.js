@@ -648,6 +648,42 @@ test('U21f 设置页区块渲染成功，加载态/版本行文案来自字典�
   assert.ok(!/undefined|NaN/.test(text), `渲染出未定义值：${text.slice(0, 200)}`);
 });
 
+test('U21f2 设置页渲染续跑两项（resumeMode 下拉三档 + resumeText 输入），中英文都出文案', async () => {
+  for (const [lang, modeLabel, textLabel] of [
+    ['zh-CN', 'AI 重启后自动继续', '继续消息文本'],
+    ['en-US', 'Continue after an AI restart', 'Continue message'],
+  ]) {
+    const app = load({
+      probeBody: DESKTOP_PROBE, lang,
+      configGetBody: { ok: true, config: DESKTOP_PROBE.config, derivedExe: DESKTOP_PROBE.derivedExe },
+    });
+    app.captured.exports.apply(app.ctx, {});
+    await flush();
+    const section = app.injected.find((i) => i.slotName === 'settings.section').factory();
+    // 首帧：执行 effect（发起 GET /config）→ 等 promise 链 → 再渲染即就绪态
+    app.resetHooks();
+    renderDeep(section.render({}));
+    for (const effect of app.takeEffects()) effect();
+    await flush();
+    await flush();
+    app.resetHooks();
+    const tree = renderDeep(section.render({}));
+    const text = textOf(tree).join(' ');
+    assert.ok(text.includes(modeLabel), `${lang} 缺续跑策略标签：${text.slice(0, 300)}`);
+    assert.ok(text.includes(textLabel), `${lang} 缺续跑文本标签：${text.slice(0, 300)}`);
+    assert.ok(!/undefined|NaN/.test(text), `${lang} 渲染出未定义值`);
+
+    // 三档选项的文案都必须出现在渲染结果里（renderDeep 只展开一层，
+    // 嵌套的 option 由 textOf 递归收集文本，比找 select 节点更稳）
+    const autoLabel = lang === 'zh-CN' ? '自动（装了自动继续插件就交给它）' : 'Auto (hand to the auto-continue plugin when installed)';
+    const alwaysLabel = lang === 'zh-CN' ? '总是由本插件发送' : 'Always send from this plugin';
+    const neverLabel = lang === 'zh-CN' ? '不自动继续' : 'Do not continue';
+    for (const label of [autoLabel, alwaysLabel, neverLabel]) {
+      assert.ok(text.includes(label), `${lang} 缺下拉选项「${label}」：${text.slice(0, 400)}`);
+    }
+  }
+});
+
 test('设置页预检按钮展示只读快照及安全和身份限制（中英文）', async () => {
   for (const [lang, buttonText, safety, identity] of [
     ['zh-CN', '重启前预检', '不保证之后重启安全', '主进程身份及启动参数未在预检中核验'],
@@ -873,7 +909,9 @@ test('U21m v1.2 入口文案两语言齐备（含面板/标题栏/设置行/入�
     'restartAborted', 'restartNotEffective', 'closeAborted', 'closeNotEffective',
     'stagesTitle', 'stagePrep', 'stageStopMain', 'stageHostExit', 'stageRelaunch', 'stageWeb',
     'restartingTitle', 'closingTitle', 'restartStagePreparing', 'restartStageExiting',
-    'closeStagePreparing', 'closeStageExiting']) {
+    'closeStagePreparing', 'closeStageExiting',
+    'resumeMode', 'resumeModeAuto', 'resumeModeAlways', 'resumeModeNever', 'resumeModeHint',
+    'resumeText', 'resumeTextPlaceholder', 'resumeTextHint']) {
     const hits = source.split(key + ':').length - 1;
     assert.ok(hits >= 2, `文案键 ${key} 应同时出现在 zh 与 en 里`);
   }

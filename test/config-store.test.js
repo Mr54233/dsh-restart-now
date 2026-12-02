@@ -16,16 +16,18 @@ let dir = '';
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'dsh-restart-now-u12-')); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
-const EIGHT = (patch = {}) => ({
+/** 生效配置的完整期望形状（每加一个配置键都必须在这里出现，否则 U12a 的键集合断言会失败）。 */
+const DEFAULTS_EXPECTED = (patch = {}) => ({
   allowRestart: true, confirm: true, exePath: '', platformAuth: true,
   entryPanel: true, entryFooter: true, entryHeader: true, entrySettingsRow: true,
   entryTitlebar: true,
+  resumeMode: 'auto', resumeText: '继续',
   ...patch,
 });
 
-test('U12a DEFAULTS 冻结且九键正确（v1.3.1：加 entryTitlebar）', () => {
-  assert.deepEqual({ ...DEFAULTS }, EIGHT());
-  assert.deepEqual(Object.keys(DEFAULTS).sort(), Object.keys(EIGHT()).sort(), '键集合不多不少');
+test('U12a DEFAULTS 冻结且十一键正确（v1.6.0：加 resumeMode/resumeText）', () => {
+  assert.deepEqual({ ...DEFAULTS }, DEFAULTS_EXPECTED());
+  assert.deepEqual(Object.keys(DEFAULTS).sort(), Object.keys(DEFAULTS_EXPECTED()).sort(), '键集合不多不少');
   assert.throws(() => { 'use strict'; DEFAULTS.allowRestart = false; }, TypeError);
   assert.deepEqual([...ENTRY_KEYS], ['entryPanel', 'entryFooter', 'entryHeader', 'entrySettingsRow', 'entryTitlebar']);
   assert.ok(Object.isFrozen(ENTRY_KEYS), 'ENTRY_KEYS 也应冻结');
@@ -52,7 +54,17 @@ test('U12b resolveConfigFile 优先级 DSH_PROFILE_DIR > DSH_HOME/profiles/<name
   assert.equal(resolveConfigFile({}), null, '全空环境返回 null（调用方须容忍）');
 });
 
-test('U12c clampConfig 只收 9 个合法键并收紧类型（v1.3.1：entryTitlebar）', () => {
+test('U12c clampConfig 只收 11 个合法键并收紧类型（v1.6.0：resumeMode/resumeText）', () => {
+  // v1.6.0：resumeMode 只认三个取值，resumeText 收字符串并截断
+  for (const mode of ['auto', 'always', 'never']) {
+    assert.deepEqual(clampConfig({ resumeMode: mode }), { resumeMode: mode }, `合法 resumeMode：${mode}`);
+  }
+  assert.deepEqual(clampConfig({ resumeMode: 'sometimes' }), {}, '未知 resumeMode 丢弃（回落默认 auto）');
+  assert.deepEqual(clampConfig({ resumeMode: 1 }), {}, '非字符串拒绝');
+  assert.deepEqual(clampConfig({ resumeText: '  继续  ' }), { resumeText: '继续' }, '两端空白收紧');
+  assert.equal(clampConfig({ resumeText: 'x'.repeat(500) }).resumeText.length, 200, '超长按上限截断');
+  assert.deepEqual(clampConfig({ resumeText: 42 }), {}, '非字符串拒绝');
+
   assert.deepEqual(clampConfig({ allowRestart: false, confirm: true, delayMs: 123.7, exePath: '  x.exe  ' }),
     { allowRestart: false, confirm: true, exePath: 'x.exe' }, 'v1.1 起 delayMs 属未知键，被丢弃');
   assert.deepEqual(clampConfig({ platformAuth: false }), { platformAuth: false }, 'v1.2.1 逃生门键');
@@ -89,7 +101,7 @@ test('U12f effectiveConfig 三层合并：默认 < patch < 文件（九键；旧
   const f = join(dir, 'restart-now.config.json');
   saveFileConfig(f, { confirm: false, entryHeader: false });
   const eff = effectiveConfig({ allowRestart: false, exePath: 'patch.exe' }, f);
-  assert.deepEqual(eff, EIGHT({
+  assert.deepEqual(eff, DEFAULTS_EXPECTED({
     allowRestart: false,   // patch 层
     confirm: false,        // 文件层压过默认
     exePath: 'patch.exe',  // patch 层
@@ -99,7 +111,7 @@ test('U12f effectiveConfig 三层合并：默认 < patch < 文件（九键；旧
   assert.equal(eff.entryTitlebar, true, '旧文件没写过 entryTitlebar → DEFAULTS 的 true 直接生效');
   // patch 层也接受入口键
   assert.deepEqual(effectiveConfig({ entrySettingsRow: false }, join(dir, 'none.json')),
-    EIGHT({ entrySettingsRow: false }), '无文件时 patch 层的 entry 键直接生效');
+    DEFAULTS_EXPECTED({ entrySettingsRow: false }), '无文件时 patch 层的 entry 键直接生效');
 });
 
 test('U12g 旧键兼容映射：hideSidebarButton:true 且无 entryFooter → entryFooter:false', () => {
