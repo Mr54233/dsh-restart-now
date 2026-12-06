@@ -152,12 +152,15 @@ function load({ probeBody, lang = 'zh-CN', locale = null, entries = null, config
   // setTimeout 同理：收集回调、由 runTimeouts() 手动推进（默认不跑，既有用例语义不变）。
   // issue #8 需要推进导航观察者的 150ms 节流定时器。
   const timeouts = [];
+  // 单调递增的 id 计数器：不能从队列长度推导——取走队首后再排队会复用旧 id，
+  // 让 clearTimeout 误清到别的定时器（CodeRabbit review on PR #9）。
+  let nextTimeoutId = 0;
   const envState = { body: null, fail: false };
   let clockNow = 1700000000000;
   const clock = { advance: (ms) => { clockNow += Number(ms) || 0; } };
   const sandbox = {
     console,
-    setTimeout: (fn, ms) => { const entry = { id: timeouts.length + 1, fn, ms }; timeouts.push(entry); return entry.id; },
+    setTimeout: (fn, ms) => { nextTimeoutId += 1; const entry = { id: nextTimeoutId, fn, ms }; timeouts.push(entry); return entry.id; },
     clearTimeout: (id) => { const i = timeouts.findIndex((e) => e.id === id); if (i >= 0) timeouts.splice(i, 1); },
     setInterval: (fn, ms) => { const entry = { id: intervals.length + 1, fn, ms }; intervals.push(entry); return entry.id; },
     clearInterval: (id) => { const i = intervals.findIndex((e) => e.id === id); if (i >= 0) intervals.splice(i, 1); },
@@ -1486,11 +1489,21 @@ test('issue #8 ③：插件停用时导航观察者、节流定时器与语言�
   // 先留引用：disconnect 会把观察者移出登记表，停用后就找不到了
   const nav = app.observers.find((o) => o.options && o.options.characterData === true);
   assert.ok(nav, '停用前导航观察者在挂');
+
+  // 先制造一个「已排队但未执行」的节流定时器，否则 clearTimeout(navTimer) 删掉也能过测试
+  let sweeps = 0;
+  const realQSA = app.document.querySelectorAll;
+  app.document.querySelectorAll = (sel) => (sel === 'nav button' ? (sweeps += 1, []) : realQSA(sel));
+  nav.fn([{ type: 'childList', target: app.document.body }]);
+  assert.equal(app.timeouts.length, 1, '停用前应有一个待执行的节流定时器');
+
   for (const dispose of app.effects) if (typeof dispose === 'function') dispose();
 
   assert.equal(live().length, 0, '停用后不得残留任何观察者（HMR 多次重载会累积多组）');
   assert.equal(nav.disconnected, true, '导航观察者必须被 disconnect');
   assert.equal(app.timeouts.length, 0, '停用时待执行的节流定时器必须一并清掉');
+  // 那个被清掉的定时器即使被强行执行，也不该再 sweep（它已从队列移除，这里直接验证无残留）
+  assert.equal(sweeps, 0, '停用前那次变更尚未 sweep，停用后也不得补跑');
   // 入口注册也一并撤掉（否则停用后界面上还留着按钮）
   assert.equal(app.injected.length, 0, '停用后不得残留任何入口注册');
 });
