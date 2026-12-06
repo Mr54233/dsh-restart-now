@@ -19,6 +19,7 @@ function makeElement(tag) {
   const handlers = {};
   return {
     tagName: String(tag).toUpperCase(),
+    nodeType: 1, // Element 节点（文本节点桩由用例显式给 nodeType 3）
     style: {},
     dataset: {},
     children: [],
@@ -38,6 +39,13 @@ function makeElement(tag) {
     getAttribute(name) { return this.attributes[name] ?? null; },
     hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name); },
     removeAttribute(name) { delete this.attributes[name]; },
+    // issue #8：client.js 用 closest('nav') 判断变更是否与导航图标相关（真实 DOM 沿 parentNode 上溯）
+    closest(selector) {
+      for (let node = this; node; node = node.parentNode) {
+        if (selector === 'nav' && node.tagName === 'NAV') return node;
+      }
+      return null;
+    },
     addEventListener(type, fn) { (handlers[type] ||= []).push(fn); },
     removeEventListener(type, fn) { const list = handlers[type]; if (list) { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); } },
     // 测试用：手动派发事件（真实浏览器里由用户点击/按键触发）。keydown 携带 Escape。
@@ -47,7 +55,7 @@ function makeElement(tag) {
 }
 
 /** 把 client.js 装进最小浏览器沙箱，返回捕获到的模块导出与记录对象 */
-function load({ probeBody, lang = 'zh-CN', locale = null, entries = null, configPostFail = false, configPostResponder = null, configGetBody = null, closeResponder = null, restartResponder = null, envResponder = null, windowsMenu = null, preflightResponder = null, toast = toastStubRef.value }) {
+function load({ probeBody, lang = 'zh-CN', locale = null, entries = null, configPostFail = false, configPostResponder = null, configGetBody = null, closeResponder = null, restartResponder = null, envResponder = null, windowsMenu = null, preflightResponder = null, toast = toastStubRef.value, probeDelay = false }) {
   const captured = { id: null, exports: null };
   const injected = [];
   const appendedStyles = [];
@@ -112,10 +120,26 @@ function load({ probeBody, lang = 'zh-CN', locale = null, entries = null, config
     menuHost.shadowRoot = { querySelector: (sel) => (sel === '[role="menubar"]' ? menubar : null) };
     menuHost.__menubar = menubar;
   }
+  // 记录每个观察者的 observe 目标与选项，disconnect 后从登记表移除（issue #8 的释放断言用）。
+  const observers = [];
   class MutationObserverStub {
-    constructor(fn) { this.fn = fn; }
-    observe() { titlebarObservers.push(this); }
-    disconnect() { const i = titlebarObservers.indexOf(this); if (i >= 0) titlebarObservers.splice(i, 1); }
+    constructor(fn) { this.fn = fn; this.disconnected = false; }
+    observe(target, options) {
+      this.target = target;
+      this.options = options;
+      observers.push(this);
+      // lang 兜底观察者只看 <html lang> 属性，不走标题栏登记表；
+      // 标题栏观察者同样盯 documentElement，但看的是 childList —— 用选项区分，不能按 target。
+      if (options && options.attributeFilter) return;
+      titlebarObservers.push(this);
+    }
+    disconnect() {
+      this.disconnected = true;
+      for (const list of [titlebarObservers, observers]) {
+        const i = list.indexOf(this);
+        if (i >= 0) list.splice(i, 1);
+      }
+    }
   }
 
   const fetchCalls = [];
@@ -125,13 +149,16 @@ function load({ probeBody, lang = 'zh-CN', locale = null, entries = null, config
   //   envState —— GET /environment 的**挂载后**可编程响应（探测与轮询同路径：挂载必须吃
   //     真实形态的探测响应才能挂上入口，轮询想模拟 failed/unconfirmed/服务没了由用例改写）。
   const intervals = [];
+  // setTimeout 同理：收集回调、由 runTimeouts() 手动推进（默认不跑，既有用例语义不变）。
+  // issue #8 需要推进导航观察者的 150ms 节流定时器。
+  const timeouts = [];
   const envState = { body: null, fail: false };
   let clockNow = 1700000000000;
   const clock = { advance: (ms) => { clockNow += Number(ms) || 0; } };
   const sandbox = {
     console,
-    setTimeout: () => 0,
-    clearTimeout: () => {},
+    setTimeout: (fn, ms) => { const entry = { id: timeouts.length + 1, fn, ms }; timeouts.push(entry); return entry.id; },
+    clearTimeout: (id) => { const i = timeouts.findIndex((e) => e.id === id); if (i >= 0) timeouts.splice(i, 1); },
     setInterval: (fn, ms) => { const entry = { id: intervals.length + 1, fn, ms }; intervals.push(entry); return entry.id; },
     clearInterval: (id) => { const i = intervals.findIndex((e) => e.id === id); if (i >= 0) intervals.splice(i, 1); },
     MutationObserver: MutationObserverStub,
@@ -192,10 +219,15 @@ function load({ probeBody, lang = 'zh-CN', locale = null, entries = null, config
       if (method === 'GET' && String(url).indexOf('/plugins/dsh-restart-now/environment') !== -1) {
         if (envState.fail) return Promise.reject(new Error('simulated: server gone'));
         const payload = envState.body || probeBody;
-        return Promise.resolve({
+        const respond = () => ({
           ok: true, status: 200,
           json: () => Promise.resolve(payload),
         });
+        // probeDelay：把首个探测响应推迟一个宏任务，模拟「停用先于探测返回」（issue #8 晚挂载用例）
+        if (probeDelay && fetchCalls.length === 1) {
+          return new Promise((resolve) => setImmediate(() => resolve(respond())));
+        }
+        return Promise.resolve(respond());
       }
       // 兼容：仍提供 envResponder 的旧式可编程探测（挂载期即生效）
       if (method === 'GET' && envResponder && String(url).indexOf('/plugins/dsh-restart-now/environment') !== -1) {
@@ -290,7 +322,9 @@ function load({ probeBody, lang = 'zh-CN', locale = null, entries = null, config
     localeInjections, effects, store, configPosts, resetHooks, takeEffects, react,
     remountHooks: () => { hookState = []; resetHooks(); },
     document, pressEscape, modalRoots, intervals, clock, tickIntervals, envState,
-    titlebarObservers, menuHost,
+    titlebarObservers, menuHost, observers, timeouts,
+    // 只推进队首一个定时器（= 一个节流窗口），不牵连别处排队的定时器
+    runTimeouts: () => { const entry = timeouts.shift(); if (entry) entry.fn(); },
   };
 }
 
@@ -1399,6 +1433,77 @@ test('U21y5 设置导航图标注册进官方 settings.section.icon 槽位（id 
   // 老宿主兜底：没有该槽位时 DOM 认领仍要保留（两条路径按结构互斥）
   assert.match(source, /:scope > svg/, '老宿主的 DOM 认领兜底必须保留');
   assert.match(source, /data-dsh-restart-now-nav-icon/, 'DOM 认领的 marker 名不得丢失');
+});
+
+// —— issue #8：导航图标的 body 观察者 ——
+// 它只为了「设置导航行晚出现 / 语言切换后重认领」而存在，但 1.5.5 及之前监听整个 body
+// 且开了 characterData：流式回复每个文本节点变更都进回调（实测约 6–7 次/秒的 sweep），
+// 且观察者与节流定时器没有任何释放路径，插件停用/HMR 后仍然存活并累积。
+
+test('issue #8 ①：导航观察者忽略 nav 之外的变更（流式回复正文不再唤醒 sweep）', async () => {
+  const app = load({ probeBody: DESKTOP_PROBE });
+  app.captured.exports.apply(app.ctx, {});
+  await flush();
+
+  const nav = app.observers.find((o) => o.options && o.options.characterData === true);
+  assert.ok(nav, '导航观察者应已挂载');
+  assert.equal(nav.target, app.document.body, '观察目标仍是 body（结构变更要在任何位置都能看到）');
+
+  // 模拟流式回复：消息正文里的文本节点被反复改写
+  let sweeps = 0;
+  const navButtons = [];
+  const realQSA = app.document.querySelectorAll;
+  app.document.querySelectorAll = (sel) => (sel === 'nav button' ? (sweeps += 1, navButtons) : realQSA(sel));
+  const streamText = { nodeType: 3, parentNode: makeElement('div') }; // 文本节点：parentNode 上溯不到 nav
+  const message = makeElement('div');
+  for (let i = 0; i < 100; i += 1) nav.fn([{ type: 'characterData', target: streamText }]);
+  assert.equal(sweeps, 0, '正文文本节点变更不得触发 sweepNavIcon（issue #8 的核心投诉）');
+
+  // nav 内的变更仍要生效：语言切换原地改文本（只触发 characterData，不触发 childList）
+  const navButton = makeElement('button');
+  const navEl = makeElement('nav');
+  navEl.appendChild(navButton);
+  for (let i = 0; i < 20; i += 1) nav.fn([{ type: 'characterData', target: { nodeType: 3, parentNode: navButton } }]);
+  app.runTimeouts(); // 推进 150ms 节流定时器
+  assert.equal(sweeps, 1, 'nav 内文本变更必须触发 sweep（否则 locale 切换后图标认领不更新）');
+
+  // 结构变更一律放行：导航晚出现/被宿主重建时，事件 target 是 nav 的父级而非 nav 自身，
+  // 若也按 closest('nav') 过滤就永远认领不到。节流窗口内多次变更只 sweep 一次。
+  nav.fn([{ type: 'childList', target: app.document.body }]);
+  nav.fn([{ type: 'childList', target: app.document.body }]);
+  assert.equal(sweeps, 1, '节流窗口内不重复 sweep（此刻排队的定时器尚未执行）');
+  app.runTimeouts();
+  assert.equal(sweeps, 2, '窗口过后补上这次结构变更');
+});
+
+test('issue #8 ③：插件停用时导航观察者、节流定时器与语言观察者全部释放', async () => {
+  const app = load({ probeBody: DESKTOP_PROBE });
+  app.captured.exports.apply(app.ctx, {});
+  await flush();
+
+  const live = () => app.observers.filter((o) => !o.disconnected);
+  assert.ok(live().length >= 2, '挂载后应有导航观察者与语言兜底观察者');
+  // 先留引用：disconnect 会把观察者移出登记表，停用后就找不到了
+  const nav = app.observers.find((o) => o.options && o.options.characterData === true);
+  assert.ok(nav, '停用前导航观察者在挂');
+  for (const dispose of app.effects) if (typeof dispose === 'function') dispose();
+
+  assert.equal(live().length, 0, '停用后不得残留任何观察者（HMR 多次重载会累积多组）');
+  assert.equal(nav.disconnected, true, '导航观察者必须被 disconnect');
+  assert.equal(app.timeouts.length, 0, '停用时待执行的节流定时器必须一并清掉');
+  // 入口注册也一并撤掉（否则停用后界面上还留着按钮）
+  assert.equal(app.injected.length, 0, '停用后不得残留任何入口注册');
+});
+
+test('issue #8 晚挂载：停用先于探测返回时，晚到的 mount 整体放弃', async () => {
+  const app = load({ probeBody: DESKTOP_PROBE, probeDelay: true });
+  app.captured.exports.apply(app.ctx, {});
+  // 探测还没返回，用户已停用插件
+  for (const dispose of app.effects) if (typeof dispose === 'function') dispose();
+  await flush(); // 探测此时才返回
+
+  assert.equal(app.injected.length, 0, '停用后到达的探测结果不得再注册任何入口');
+  assert.equal(app.observers.filter((o) => !o.disconnected).length, 0, '停用后不得再挂观察者');
 });
 
 test('U21y6 插件详情页入口：只在本插件自己的页面渲染，点击走同一重启链路', async () => {
